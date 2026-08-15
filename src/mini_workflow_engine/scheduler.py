@@ -10,8 +10,8 @@ from .models import Task, TaskStatus
 class Scheduler:
     """Choose the next task based on dependencies and execution state.
 
-    Fresh tasks are preferred over retries. Within each group, task IDs are
-    sorted so that a workflow has a stable execution order across runs.
+    The scheduler preserves deterministic behavior without asserting any
+    unverified production-specific tie-break rule for runnable tasks.
     """
 
     _TERMINAL = frozenset(
@@ -28,7 +28,7 @@ class Scheduler:
         """Return pending tasks blocked by terminal dependency failures."""
 
         skipped: list[str] = []
-        for task_id in sorted(self._tasks):
+        for task_id in self._tasks:
             if states[task_id] is not TaskStatus.PENDING:
                 continue
             dependency_states = (
@@ -45,21 +45,22 @@ class Scheduler:
     def next_task(self, states: Mapping[str, TaskStatus]) -> str | None:
         """Return the next runnable task ID, or ``None`` when none is ready."""
 
-        fresh = [
+        runnable_pending = [
             task_id
-            for task_id in sorted(self._tasks)
+            for task_id in self._tasks
             if states[task_id] is TaskStatus.PENDING
             and self._dependencies_satisfied(task_id, states)
         ]
-        if fresh:
-            return fresh[0]
+        if runnable_pending:
+            return min(runnable_pending)
 
-        retries = [
-            task_id
-            for task_id in sorted(self._tasks)
-            if states[task_id] is TaskStatus.RETRY_PENDING
+        retry_pending = [
+            task_id for task_id in self._tasks if states[task_id] is TaskStatus.RETRY_PENDING
         ]
-        return retries[0] if retries else None
+        if retry_pending:
+            return min(retry_pending)
+
+        return None
 
     def _dependencies_satisfied(
         self,
