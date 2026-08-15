@@ -23,6 +23,38 @@ def test_task_succeeds_after_retry() -> None:
     ]
 
 
+def test_retry_does_not_run_before_newly_runnable_dependent_task() -> None:
+    parent_calls = 0
+    events: list[str] = []
+
+    def parent() -> str:
+        nonlocal parent_calls
+        parent_calls += 1
+        events.append(f"parent#{parent_calls}")
+        if parent_calls == 1:
+            raise RuntimeError("temporary failure")
+        return "ok"
+
+    def child() -> str:
+        events.append("child#1")
+        return "child-ok"
+
+    result = Workflow(
+        [
+            Task(id="parent", action=parent, retries=1),
+            Task(id="child", action=child, dependencies=("parent",)),
+        ]
+    ).run()
+
+    assert result.succeeded is True
+    assert events == ["parent#1", "child#1", "parent#2"]
+    assert result.execution_order == ("parent#1", "child#1", "parent#2")
+    assert result.for_task("parent").status is TaskStatus.SUCCEEDED
+    assert result.for_task("parent").attempts == 2
+    assert result.for_task("child").status is TaskStatus.SUCCEEDED
+    assert result.for_task("child").attempts == 1
+
+
 def test_permanent_failure_is_reported() -> None:
     def broken() -> None:
         raise ValueError("bad input")
